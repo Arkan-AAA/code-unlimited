@@ -215,6 +215,7 @@ class DaemonControlTest(DaemonTestBase):
             self.assertTrue(self.wait_for(lambda: d.state["hops"] == 1))
             self.assertEqual(d.state["current"], "2a09:bac5:47ef:0002::1")
             self.assertEqual(d.state["offset"], self.paths.opencode_log.stat().st_size)
+            self.assertTrue(self.wait_for(lambda: len(self.resumer.calls) == 1))
             self.assertEqual(self.resumer.calls, ["proxy"])
             self.assertEqual(d.state["blacklist"], ["2a09:bac5:47ee:0001"])
             self.assertTrue(any("wall detected" in m for m in self.logs))
@@ -260,6 +261,7 @@ class DaemonControlTest(DaemonTestBase):
         d, t, result, status = self.start_daemon()
         try:
             self.assertTrue(self.wait_for(lambda: d.state["hops"] == 1))
+            self.assertTrue(self.wait_for(lambda: len(self.resumer.calls) == 1))
             self.assertEqual(self.resumer.calls, ["proxy"])
         finally:
             self.stop_daemon(d, t, result)
