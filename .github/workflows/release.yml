@@ -39,7 +39,7 @@ jobs:
           cp -r app/code_unlimited dist/stage/code_unlimited
           find dist/stage -name "__pycache__" -type d -prune -exec rm -rf {} +
           find dist/stage -name "*.pyc" -delete
-          tar -C dist/stage -czf "dist/code-unlimited-${ver}.tar.gz" code_unlimited
+          tar --owner=0 --group=0 --numeric-owner -C dist/stage -czf "dist/code-unlimited-${ver}.tar.gz" code_unlimited
           (cd dist/stage && python -c 'import shutil,sys; shutil.make_archive(sys.argv[1], "zip", ".", "code_unlimited")' "../code-unlimited-${ver}")
           (cd dist && sha256sum "code-unlimited-${ver}.tar.gz" "code-unlimited-${ver}.zip" > SHA256SUMS && cat SHA256SUMS)
           ls -la dist

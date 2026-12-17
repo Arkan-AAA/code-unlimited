@@ -129,7 +129,7 @@ if [ "$actual" != "$expected" ]; then
 fi
 
 mkdir -p "$TMP_DIR/src"
-tar -xzf "$TMP_DIR/$asset" -C "$TMP_DIR/src"
+tar --no-same-owner -xzf "$TMP_DIR/$asset" -C "$TMP_DIR/src"
 if [ ! -f "$TMP_DIR/src/code_unlimited/installer.py" ]; then
   echo "install.sh: unexpected archive layout (code_unlimited/installer.py is missing)" >&2
   exit 1
