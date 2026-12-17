@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -32,6 +33,9 @@ class DoctorTest(TempCase):
         installer.write_shims(self.paths, {}, lambda m: None)
         self.paths.bin_dir.mkdir(parents=True, exist_ok=True)
         self.paths.usque_bin.write_text("x")
+        if os.name == "nt":
+            self.paths.python_exe.parent.mkdir(parents=True, exist_ok=True)
+            self.paths.python_exe.write_text("")
         self.lines = []
 
     def _run(self, status=STATUS, ports=True, trace_ip="2a09:bac5:47ee:1::1",

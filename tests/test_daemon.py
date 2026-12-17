@@ -183,6 +183,7 @@ class DaemonControlTest(DaemonTestBase):
             self.assertTrue(payload["accepted"])
             self.assertTrue(self.wait_for(lambda: d.state["hops"] == 1))
             self.assertEqual(d.state["current"], "2a09:bac5:47ef:0002::1")
+            self.assertTrue(self.wait_for(lambda: len(self.resumer.calls) == 1))
             self.assertEqual(self.resumer.calls, ["proxy"])
             self.assertEqual(self.net["register_calls"], 0)
             self.assertTrue(any("reconnecting the WARP tunnel" in m for m in self.logs))
@@ -194,7 +195,7 @@ class DaemonControlTest(DaemonTestBase):
             code, payload = http_req(self.paths.control_port, "POST", "/hop")
             self.assertEqual(code, 202)
             self.assertTrue(self.wait_for(lambda: d.state["hops"] == 2))
-            self.assertEqual(len(self.resumer.calls), 2)
+            self.assertTrue(self.wait_for(lambda: len(self.resumer.calls) == 2))
 
             code, payload = http_req(self.paths.control_port, "GET", "/nope")
             self.assertEqual(code, 404)
