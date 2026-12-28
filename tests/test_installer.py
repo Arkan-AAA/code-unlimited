@@ -12,7 +12,7 @@ from unittest import mock
 from helpers import TempCase, make_paths
 
 from code_unlimited import config as config_mod
-from code_unlimited import installer
+from code_unlimited import installer, service_env
 from code_unlimited.paths import Paths
 
 
@@ -396,6 +396,32 @@ class ServiceSyncTest(TempCase):
         self.assertTrue(any("boom" in m for m in logs))
 
 
+class ServiceStopTest(TempCase):
+    def test_looks_like_service_cmdline(self):
+        self.assertTrue(installer._looks_like_service_cmdline(
+            "/home/u/.local/bin/opencode serve --service"))
+        self.assertFalse(installer._looks_like_service_cmdline("/usr/bin/other --service"))
+        self.assertFalse(installer._looks_like_service_cmdline("opencode run chat"))
+
+    def test_fallback_kills_only_verified_service(self):
+        paths = self.paths
+        paths.opencode_service_registration.parent.mkdir(parents=True)
+        paths.opencode_service_registration.write_text(json.dumps({"pid": 4321, "url": "http://127.0.0.1:4096"}))
+        logs = []
+        with mock.patch.object(installer, "find_real_opencode", return_value=""), \
+                mock.patch.object(installer, "pid_alive", return_value=True), \
+                mock.patch.object(installer, "_is_opencode_service_process", return_value=False), \
+                mock.patch.object(installer, "terminate_pid") as term:
+            self.assertFalse(installer._stop_opencode_service(paths, {}, logs.append))
+        term.assert_not_called()
+        with mock.patch.object(installer, "find_real_opencode", return_value=""), \
+                mock.patch.object(installer, "pid_alive", return_value=True), \
+                mock.patch.object(installer, "_is_opencode_service_process", return_value=True), \
+                mock.patch.object(installer, "terminate_pid") as term:
+            self.assertTrue(installer._stop_opencode_service(paths, {}, logs.append))
+        term.assert_called_once_with(4321)
+
+
 class UninstallTest(TempCase):
     def test_uninstall_removes_only_owned_things(self):
         paths = self.paths
@@ -457,6 +483,49 @@ class UninstallTest(TempCase):
         else:
             profile = (self.home / ".profile").read_text()
             self.assertNotIn(installer.PATH_BEGIN, profile)
+
+    def test_uninstall_restores_service_env_and_stops_service(self):
+        paths = self.paths
+        (paths.package_dir).mkdir(parents=True)
+        (paths.package_dir / "__init__.py").write_text("")
+        cfg = config_mod.load_config(paths)
+        service_env.apply_service_env(paths, cfg, lambda m: None)
+        data = json.loads(paths.opencode_service_config.read_text(encoding="utf-8"))
+        data["password"] = "pw"
+        paths.opencode_service_config.write_text(json.dumps(data), encoding="utf-8")
+        service_env.apply_service_env(paths, cfg, lambda m: None)
+        config_mod.save_config(paths, cfg)
+        logs = []
+        with mock.patch.object(installer, "control_status", return_value=None), \
+                mock.patch.object(installer, "windows_startup_dir", return_value=self.root / "Startup"), \
+                mock.patch.object(installer.service_control, "stop") as stop, \
+                mock.patch.object(installer, "find_real_opencode", return_value="/x/opencode"), \
+                mock.patch.object(installer, "terminate_pid") as term:
+            code = installer.uninstall(paths, logs.append)
+        self.assertEqual(code, 0)
+        stop.assert_called_once_with("/x/opencode")
+        term.assert_not_called()
+        restored = json.loads(paths.opencode_service_config.read_text(encoding="utf-8"))
+        self.assertEqual(restored, {"password": "pw"})
+        self.assertFalse(paths.config.exists())
+
+    def test_uninstall_keeps_config_when_service_env_restore_fails(self):
+        paths = self.paths
+        (paths.package_dir).mkdir(parents=True)
+        (paths.package_dir / "__init__.py").write_text("")
+        cfg = config_mod.load_config(paths)
+        service_env.apply_service_env(paths, cfg, lambda m: None)
+        config_mod.save_config(paths, cfg)
+        paths.opencode_service_config.write_text("{bad", encoding="utf-8")
+        logs = []
+        with mock.patch.object(installer, "control_status", return_value=None), \
+                mock.patch.object(installer, "windows_startup_dir", return_value=self.root / "Startup"), \
+                mock.patch.object(installer, "_stop_opencode_service", return_value=False):
+            code = installer.uninstall(paths, logs.append)
+        self.assertEqual(code, 0)
+        self.assertFalse(paths.data.exists())
+        self.assertTrue(paths.config_file.is_file())
+        self.assertTrue(any("could not restore" in m for m in logs))
 
 
 if __name__ == "__main__":

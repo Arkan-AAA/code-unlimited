@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import __version__, pins, service_control, service_env, state
+from . import __version__, pins, procs, service_control, service_env, state
 from .config import load_config, save_config
 from .lane import control_status, spawn_daemon
 from .paths import Paths, bin_name
@@ -849,10 +849,95 @@ def install(paths: Paths, source_dir: Path, no_autostart: bool = False,
 
 
 # -------------------------------------------------------------------- uninstall
+def _looks_like_service_cmdline(text: str) -> bool:
+    low = (text or "").lower()
+    return "opencode" in low and "serve" in low and "--service" in low
+
+
+def _process_cmdline(pid: int, windows: Optional[bool] = None) -> str:
+    win = os.name == "nt" if windows is None else windows
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return ""
+    if pid <= 0:
+        return ""
+    if win:
+        script = (
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            f"(Get-CimInstance Win32_Process -Filter \"ProcessId={pid}\").CommandLine"
+        )
+        kwargs = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+            "timeout": 10.0,
+        }
+        if os.name == "nt":
+            kwargs["creationflags"] = procs.creationflags(hidden=True, new_group=False)
+        try:
+            proc = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                **kwargs,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if proc.returncode != 0:
+            return ""
+        return (proc.stdout or "").strip()
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return ""
+    return raw.replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+
+
+def _is_opencode_service_process(pid: int, windows: Optional[bool] = None) -> bool:
+    return _looks_like_service_cmdline(_process_cmdline(pid, windows))
+
+
+def _stop_opencode_service(paths: Paths, cfg: Dict, log: Log) -> bool:
+    real = find_real_opencode(paths, cfg)
+    if real:
+        try:
+            service_control.stop(real)
+            log("stopped the OpenCode background service")
+            return True
+        except service_control.ServiceControlError as exc:
+            log(f"warning: could not stop the OpenCode background service: {exc}")
+    reg = paths.opencode_service_registration
+    try:
+        raw = json.loads(reg.read_text(encoding="utf-8"))
+        pid = int(raw.get("pid") or 0) if isinstance(raw, dict) else 0
+    except (OSError, ValueError, TypeError):
+        pid = 0
+    if pid <= 0 or not pid_alive(pid):
+        return False
+    if not _is_opencode_service_process(pid, paths.windows):
+        log(f"warning: registration pid {pid} is not an OpenCode service — not terminating it")
+        return False
+    log(f"stopping the OpenCode background service (pid {pid})")
+    terminate_pid(pid)
+    return True
+
+
 def uninstall(paths: Paths, log: Log = _log_default) -> int:
     log(f"code-unlimited {__version__} uninstaller")
     cfg = load_config(paths)
     stop_existing_daemon(paths, log)
+    had_service_env = bool(cfg.get("service_env"))
+    restore_failed = False
+    if had_service_env:
+        try:
+            service_env.restore_service_env(paths, cfg, log)
+        except service_env.ServiceEnvError as exc:
+            restore_failed = True
+            log(f"warning: could not restore the OpenCode service env: {exc}; "
+                f"keeping {paths.config} with the backup")
+        _stop_opencode_service(paths, cfg, log)
     autostart_remove(paths, log)
 
     for path, key in ((paths.shim_path, "displaced_opencode"),
@@ -885,8 +970,11 @@ def uninstall(paths: Paths, log: Log = _log_default) -> int:
             pass
 
     _rmtree(paths.data)
-    _rmtree(paths.config)
-    log("removed the code-unlimited data and config directories")
+    if not restore_failed:
+        _rmtree(paths.config)
+        log("removed the code-unlimited data and config directories")
+    else:
+        log(f"removed code-unlimited data, but kept {paths.config} with the service env backup")
     log("OpenCode itself, its settings and chats were not touched.")
     return 0
 
