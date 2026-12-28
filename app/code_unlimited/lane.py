@@ -74,7 +74,7 @@ def ensure_daemon(paths: Paths, wait: float = 6.0,
     return None
 
 
-def wait_ready(paths: Paths, status: Optional[dict], timeout: float = 15.0,
+def wait_ready(paths: Paths, status: Optional[dict], timeout: float = 30.0,
                status_fn: Optional[Callable[[], Optional[dict]]] = None) -> Optional[dict]:
     status_fn = status_fn or (lambda: control_status(paths))
     deadline = time.monotonic() + timeout

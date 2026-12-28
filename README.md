@@ -12,6 +12,8 @@
 
 Всё это делает один фоновый демон. Ваши чаты, настройки OpenCode и сам OpenCode не удаляются и не переустанавливаются.
 
+Демон также сам лечит туннель: следит за доступностью egress, переподключает `usque` после повторных неудачных проверок и перерегистрирует WARP-идентичность при TLS-несовпадении ключа endpoint. Реакция на лимит — до ~3 секунд.
+
 ## Установка
 
 **Linux** (x86_64 или arm64, нужен `python3 >= 3.10` и `curl`):
@@ -58,7 +60,7 @@ code-unlimited version         версия
 - Логи:
   - `~/.local/share/code-unlimited/guard/guard.log` — демон, ротации, авто-продолжение;
   - `~/.local/share/code-unlimited/guard/usque.log` — usque;
-  - `~/.local/share/code-unlimited/router/edge-proxy.log` — локальный прокси.
+  - `~/.local/share/code-unlimited/router/edge-proxy.log` — локальный прокси (по умолчанию только старт и ошибки; каждый `CONNECT` пишется при `CU_EDGE_TRACE=1`).
 - Если `doctor` пишет, что `opencode` в PATH резолвится не в наш шим (частая ситуация на Windows, где машинный `opencode.exe` может идти раньше пользовательского PATH, или на Linux с системным OpenCode), используйте гарантированный вход:
 
   ```
@@ -83,6 +85,7 @@ opencode / code-unlimited run
 code-unlimited daemon (localhost:40009 — control API: /status, /hop, /shutdown)
   ├─ следит за логом и базой OpenCode (ошибки лимита)
   ├─ при лимите: переподключает WARP-туннель → новый IPv6 /64 (регистрация — только если конфига нет или туннель не поднялся)
+  ├─ следит за egress и сам лечит туннель: переподключает usque, при TLS-несовпадении ключа endpoint перерегистрирует WARP-идентичность
   ├─ помнит «сожжённые» /64 в state.json, при занятости всех — ждёт суточный сброс (~01:05 UTC)
   └─ после ротации отправляет `continue` в зависшие чаты (SQLite OpenCode)
 ```
@@ -91,6 +94,7 @@ code-unlimited daemon (localhost:40009 — control API: /status, /hop, /shutdown
 - На Linux автозапуск — systemd user unit `code-unlimited.service` (fallback — `~/.config/autostart`).
 - На Windows автозапуск — `code-unlimited.vbs` в папке Startup текущего пользователя; системный PATH не меняется.
 - Состояние guard'а: `guard/state.json` (текущий IPv6, счётчик ротаций, чёрный список `/64`).
+- `code-unlimited status` показывает в том числе `egress_ok`, `last_tunnel_error`, `repairs`, `repair_failures`, `reregistrations` и `last_repair`.
 
 ## Ограничения
 
@@ -135,7 +139,7 @@ $env:CU_UNINSTALL = "1"; irm https://raw.githubusercontent.com/Arkan-AAA/code-un
 Примеры:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Arkan-AAA/code-unlimited/main/install.sh | bash -s -- --version v0.1.0 --no-autostart
+curl -fsSL https://raw.githubusercontent.com/Arkan-AAA/code-unlimited/main/install.sh | bash -s -- --version v0.1.1 --no-autostart
 ```
 
 Для тестовых/изолированных установок поддерживаются переменные окружения `CU_HOME`, `CU_DATA_HOME`, `CU_CONFIG_HOME`, `CU_BIN_DIR`, `CU_OPENCODE_DATA`, `CU_LISTEN_PORT`, `CU_USQUE_PORT`, `CU_CONTROL_PORT`, `CU_REAL_BIN`, `CU_VERSION` (и `CU_NO_AUTOSTART=1`, `CU_NO_PATH=1`, `CU_UNINSTALL=1` для `install.ps1`).

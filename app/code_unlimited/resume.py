@@ -252,7 +252,7 @@ class Resumer:
                 threading.Thread(target=self._watch, args=(key, proc), daemon=True).start()
         return True
 
-    def resume(self, mode: str = "proxy") -> ResumeResult:
+    def resume(self, mode: str = "proxy", *, allow_fallback: bool = True) -> ResumeResult:
         state.clear_drafts(self.paths.opencode_drafts)
         search_env = os.environ if self.base_env is None else self.base_env
         oc = find_real_opencode(self.paths, self.config, env=search_env)
@@ -278,6 +278,10 @@ class Resumer:
             self.log(f"[auto-resume] new IP -> sent 'continue' to {sent} of {len(sids)} "
                      "chat(s) stopped at the limit")
             return ResumeResult(sent=sent, sessions=list(sids), fallback=False)
+
+        if not allow_fallback:
+            self.log("[auto-resume] no chats stopped at the limit — nothing to continue")
+            return ResumeResult()
 
         try:
             ok = self._launch("@latest", [oc, "run", "--continue", "continue"], None, env)

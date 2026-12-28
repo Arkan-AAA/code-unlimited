@@ -27,7 +27,7 @@ class DoctorTest(TempCase):
     def setUp(self):
         super().setUp()
         (self.paths.package_dir).mkdir(parents=True)
-        (self.paths.package_dir / "__init__.py").write_text('__version__ = "0.1.0"\n')
+        (self.paths.package_dir / "__init__.py").write_text('__version__ = "0.1.1"\n')
         self.paths.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.paths.config_file.write_text("{}", encoding="utf-8")
         installer.write_shims(self.paths, {}, lambda m: None)
@@ -88,7 +88,7 @@ class CliTest(TempCase):
         code, out = self._out(cli.main, ["--help"])
         self.assertEqual(code, 0)
         code, out = self._out(cli.main, ["version"])
-        self.assertEqual((code, out.strip()), (0, "0.1.0"))
+        self.assertEqual((code, out.strip()), (0, "0.1.1"))
 
     def test_unknown_command(self):
         code, out = self._out(cli.main, ["frobnicate"])

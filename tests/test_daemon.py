@@ -75,7 +75,7 @@ class FakeResumer:
     def __init__(self):
         self.calls = []
 
-    def resume(self, mode="proxy"):
+    def resume(self, mode="proxy", *, allow_fallback=True):
         self.calls.append(mode)
 
 
@@ -171,7 +171,7 @@ class DaemonControlTest(DaemonTestBase):
         d, t, result, status = self.start_daemon()
         try:
             self.assertEqual(status["service"], "code-unlimited")
-            self.assertEqual(status["version"], "0.1.0")
+            self.assertEqual(status["version"], "0.1.1")
             self.assertTrue(status["usque_alive"])
             self.assertTrue(status["edge_alive"])
             self.assertTrue(status["ready"])
@@ -233,7 +233,7 @@ class DaemonControlTest(DaemonTestBase):
         d, t, result, status = self.start_daemon()
         try:
             self.paths.opencode_log.parent.mkdir(parents=True, exist_ok=True)
-            self.paths.opencode_log.write_text("Free usage limit\n", encoding="utf-8")
+            self.paths.opencode_log.write_text("Free usage limit reached\n", encoding="utf-8")
             time.sleep(0.2)
             self.assertEqual(d.state["hops"], 0)
             self.assertTrue(any("in cooldown" in m for m in self.logs))

@@ -20,13 +20,37 @@ from .procs import port_open, wait_port_closed, wait_port_open
 from .resume import Resumer
 
 QUOTA_RE = re.compile(
-    r"QuotaExceeded|quota_exceeded|Free usage limit|usage limit reached|Rate limit|"
-    r"rate_limit|too many requests|status=429|\"status\":\s*429|credits exhausted|"
+    r"Free usage limit reached|QuotaExceeded|quota_exceeded|credits exhausted|"
     r"free-tier usage",
     re.IGNORECASE,
 )
 MAX_SCAN_BYTES = 50_000_000
 EGRESS_RETRY = 30.0
+EGRESS_REPAIR_AFTER = 2
+REPAIR_BACKOFF_MIN = 30.0
+REPAIR_BACKOFF_MAX = 300.0
+REPAIR_PROBE_DELAY = 5.0
+PINNED_KEY_ERROR = "x509_endpoint_key_mismatch"
+NETWORK_ERROR = "network_unreachable"
+KEY_ERROR_MARKERS = (
+    "different public key than what we trust",
+    "x509: no valid chains built",
+    "tls: certificate required",
+)
+NETWORK_ERROR_MARKERS = (
+    "network is unreachable",
+    "no recent network activity",
+)
+USQUE_ERROR_READ_LIMIT = 128 * 1024
+
+
+def classify_usque_error(text: str) -> str:
+    low = (text or "").lower()
+    if any(marker in low for marker in KEY_ERROR_MARKERS):
+        return PINNED_KEY_ERROR
+    if any(marker in low for marker in NETWORK_ERROR_MARKERS):
+        return NETWORK_ERROR
+    return ""
 
 
 class _ControlHandler(BaseHTTPRequestHandler):
@@ -79,10 +103,10 @@ class Daemon:
                  usque_factory: Optional[Callable] = None,
                  register_fn: Optional[Callable] = None,
                  v6_probe: Optional[Callable[[], str]] = None,
-                 tick_interval: float = 1.0, scan_interval: float = 10.0,
-                 startup_trace_timeout: float = 40.0, hop_trace_timeout: float = 30.0,
+                 tick_interval: float = 1.0, scan_interval: float = 3.0,
+                 startup_trace_timeout: float = 40.0, hop_trace_timeout: float = 15.0,
                  hop_trace_interval: float = 2.0, usque_start_timeout: float = 15.0,
-                 post_hop_delay: float = 3.0):
+                 post_hop_delay: float = 1.5):
         self.paths = paths or Paths.from_env()
         if logger is None:
             self._logger = Logger(self.paths.guard_log, stream=sys.stderr)
@@ -125,6 +149,20 @@ class Daemon:
         self._next_egress_retry = 0.0
         self._edge_backoff = 2.0
         self._usque_backoff = 2.0
+        self._usque_log_offset = -1
+        self._usque_log_lock = threading.Lock()
+        self.last_tunnel_error = ""
+        self._egress_failures = 0
+        self._next_repair = 0.0
+        self._repair_backoff = REPAIR_BACKOFF_MIN
+        self._repair_resume = False
+        self._hop_reregistered = False
+        self._hop_error = ""
+        self._last_wall_at = 0.0
+        self.repairs = 0
+        self.repair_failures = 0
+        self.reregistrations = 0
+        self.last_repair = 0
         self.egress_ok = False
         self.server: Optional[ThreadingHTTPServer] = None
         self._server_thread: Optional[threading.Thread] = None
@@ -157,6 +195,12 @@ class Daemon:
             "blacklist_count": len([x for x in snap["blacklist"] if x]),
             "usque_alive": usque_alive,
             "edge_alive": edge_alive,
+            "egress_ok": bool(self.egress_ok),
+            "last_tunnel_error": self.last_tunnel_error or "",
+            "repairs": int(self.repairs),
+            "repair_failures": int(self.repair_failures),
+            "reregistrations": int(self.reregistrations),
+            "last_repair": int(self.last_repair),
             "rotating": rotating,
             "ready": bool(self.egress_ok and edge_alive and usque_alive and not rotating),
         }
@@ -227,6 +271,7 @@ class Daemon:
         self._rot_thread.start()
 
         try:
+            self._init_usque_log_offset()
             self._ensure_config_and_start(initial=True)
             self._start_edge()
             self._startup_egress_wait()
@@ -301,6 +346,10 @@ class Daemon:
         else:
             self.egress_ok = False
             self._next_egress_retry = time.monotonic() + EGRESS_RETRY
+            err = self._drain_usque_errors()
+            if err == PINNED_KEY_ERROR:
+                self.log("usque reports a TLS endpoint key mismatch — will re-register")
+                self._egress_failures = max(self._egress_failures, EGRESS_REPAIR_AFTER - 1)
             self.log("WARP IPv6 egress is not ready yet — will keep checking")
 
     def _startup_stuck_check(self) -> None:
@@ -391,6 +440,8 @@ class Daemon:
         if not (self.usque is not None and self.usque.alive()):
             if now >= self._next_usque_retry:
                 self.log("usque is down — restarting")
+                self.egress_ok = False
+                self._next_egress_retry = 0.0
                 self._ensure_config_and_start()
                 if self.usque is not None and self.usque.alive():
                     self._usque_backoff = 2.0
@@ -404,7 +455,8 @@ class Daemon:
         if now - self._last_scan >= self.scan_interval:
             self._last_scan = now
             self._scan_log()
-        if (not self.egress_ok and now >= self._next_egress_retry
+        if (not self.egress_ok and not self.is_rotating()
+                and now >= self._next_egress_retry
                 and self.usque is not None and self.usque.alive()):
             value = self._v6_probe()
             if value:
@@ -412,10 +464,23 @@ class Daemon:
                     self.state["current"] = value
                     state.save_state(self.paths.state_file, self.state)
                 self.egress_ok = True
+                self.last_tunnel_error = ""
+                self._egress_failures = 0
+                self._next_repair = 0.0
+                self._repair_backoff = REPAIR_BACKOFF_MIN
                 self.log(f"OpenCode egress is IPv6 WARP: {value}")
             else:
                 self.egress_ok = False
                 self._next_egress_retry = now + EGRESS_RETRY
+                self._drain_usque_errors()
+                self._egress_failures += 1
+                if (self._egress_failures >= EGRESS_REPAIR_AFTER
+                        and now >= self._next_repair):
+                    if self.request_rotation("repair"):
+                        self._next_repair = now + self._repair_backoff
+                        self._repair_backoff = min(
+                            self._repair_backoff * 2, REPAIR_BACKOFF_MAX)
+                        self.log("tunnel looks stuck — scheduling a repair")
 
     # --------------------------------------------------------------- guard
     def _scan_log(self) -> None:
@@ -449,6 +514,7 @@ class Daemon:
             return
 
         now_ts = time.time()
+        self._last_wall_at = now_ts
         with self._state_lock:
             action, msgs = state.note_wall(self.state, now_ts)
             last_hop = int(self.state["last_hop"] or 0)
@@ -466,6 +532,138 @@ class Daemon:
         else:
             self.log(f"wall seen but in cooldown ({int(age)}s < {state.COOLDOWN}s) — waiting")
 
+    # ------------------------------------------------------- tunnel repair
+    def _init_usque_log_offset(self) -> None:
+        try:
+            size = self.paths.usque_log.stat().st_size
+        except OSError:
+            size = 0
+        with self._usque_log_lock:
+            self._usque_log_offset = size
+
+    def _drain_usque_errors(self) -> str:
+        path = self.paths.usque_log
+        with self._usque_log_lock:
+            try:
+                size = path.stat().st_size
+            except OSError:
+                return ""
+            if self._usque_log_offset < 0:
+                self._usque_log_offset = 0
+            if size < self._usque_log_offset:
+                self._usque_log_offset = 0
+            start = self._usque_log_offset
+            if size <= start:
+                self._usque_log_offset = size
+                return ""
+            if size - start > USQUE_ERROR_READ_LIMIT:
+                start = size - USQUE_ERROR_READ_LIMIT
+            try:
+                with open(path, "rb") as fh:
+                    fh.seek(start)
+                    data = fh.read(size - start)
+            except OSError:
+                return ""
+            self._usque_log_offset = size
+        err = classify_usque_error(data.decode("utf-8", "replace"))
+        if err:
+            self.last_tunnel_error = err
+        return err
+
+    def _reregister_and_start(self) -> bool:
+        if self.stop_event.is_set():
+            return False
+        self.log("usque TLS endpoint key mismatch — registering a fresh WARP identity")
+        self._stop_usque()
+        wait_port_closed(self.paths.usque_port, timeout=3.0)
+        if self.stop_event.is_set():
+            return False
+        if not self._register(self.paths.usque_bin, self.paths.usque_config, log=self.log):
+            self.log("registration failed — keeping the previous config")
+            return False
+        self.reregistrations += 1
+        if not self._start_usque():
+            return False
+        if not wait_port_open(self.paths.usque_port, timeout=self.usque_start_timeout,
+                              stop_event=self.stop_event):
+            if not self.stop_event.is_set():
+                self.log("usque proxy did not open its port after registration")
+            return False
+        return True
+
+    def _repair_failed(self) -> None:
+        self.egress_ok = False
+        self.repair_failures += 1
+        self.last_repair = int(time.time())
+        self._next_egress_retry = time.monotonic() + REPAIR_PROBE_DELAY
+
+    def _wall_recent(self, window: float = 120.0) -> bool:
+        return bool(self._last_wall_at and time.time() - self._last_wall_at <= window)
+
+    def repair(self) -> bool:
+        """Restore egress without waiting for the next free-limit wall."""
+        if self.stop_event.is_set():
+            return False
+        old = str(self.state_snapshot().get("current") or "")
+        fresh = self._drain_usque_errors()
+        err = fresh or self.last_tunnel_error
+        if err == PINNED_KEY_ERROR:
+            self.last_tunnel_error = PINNED_KEY_ERROR
+            if not self._reregister_and_start():
+                self._repair_failed()
+                return False
+        else:
+            self.log("WARP tunnel is not passing traffic — reconnecting")
+            self._stop_usque()
+            wait_port_closed(self.paths.usque_port, timeout=3.0)
+            if self.stop_event.is_set():
+                return False
+            if not self._start_usque() or not wait_port_open(
+                    self.paths.usque_port, timeout=self.usque_start_timeout,
+                    stop_event=self.stop_event):
+                if not self.stop_event.is_set():
+                    self.log("usque proxy did not open its port during tunnel repair")
+                self._repair_failed()
+                return False
+        value = trace.wait_for_v6(
+            self.paths.proxy_url, timeout=self.hop_trace_timeout,
+            interval=self.hop_trace_interval, probe=self._v6_probe,
+            stop_event=self.stop_event,
+        )
+        if not value:
+            if not self.stop_event.is_set():
+                self.log("tunnel repair did not restore the egress — will try again")
+            self._repair_failed()
+            return False
+        changed = bool(old and value != old)
+        with self._state_lock:
+            if changed:
+                state.burn(self.state, old, time.time())
+                hops = state.hopped(self.state, value, time.time())
+            else:
+                self.state["current"] = value
+                hops = int(self.state["hops"] or 0)
+            state.save_state(self.paths.state_file, self.state)
+        self.egress_ok = True
+        self.last_tunnel_error = ""
+        self.repairs += 1
+        self.last_repair = int(time.time())
+        self._egress_failures = 0
+        self._next_repair = 0.0
+        self._repair_backoff = REPAIR_BACKOFF_MIN
+        if changed:
+            self.log(f"tunnel repaired — rotated #{hops}: {old} -> {value} ✓")
+        else:
+            self.log(f"tunnel repaired — OpenCode egress is IPv6 WARP: {value}")
+        stuck = state.stuck(self.paths.opencode_db, now=time.time())
+        failed_over = self._repair_resume
+        self._repair_resume = False
+        if failed_over or stuck:
+            if self.stop_event.wait(self.post_hop_delay):
+                return True
+            self._resumer.resume("proxy", allow_fallback=failed_over and self._wall_recent())
+        return True
+
     # ------------------------------------------------------------ rotation
     def _rotation_worker(self) -> None:
         while not self.stop_event.is_set():
@@ -477,14 +675,30 @@ class Daemon:
             with self._rot_lock:
                 self.rotating = True
             try:
-                self.rotate(self._rot_reason)
+                if self._rot_reason == "repair":
+                    self.repair()
+                else:
+                    self.rotate(self._rot_reason)
             except Exception as exc:
                 self.log(f"rotation crashed: {exc!r}")
             finally:
                 with self._rot_lock:
                     self.rotating = False
 
+    def _wait_hop_egress(self) -> str:
+        value = trace.wait_for_v6(
+            self.paths.proxy_url, timeout=self.hop_trace_timeout,
+            interval=self.hop_trace_interval, probe=self._v6_probe,
+            stop_event=self.stop_event,
+        )
+        if value:
+            self.log(f"new egress: {value}")
+        elif not self.stop_event.is_set():
+            self.log("the new address did not come up in time")
+        return value
+
     def _hop_once(self) -> str:
+        self._hop_error = ""
         if self.stop_event.is_set():
             return ""
         self._stop_usque()
@@ -514,20 +728,27 @@ class Daemon:
                     self.log("usque proxy did not open its port after registration")
                 return ""
         self.log("waiting for the new WARP IPv6 egress")
-        value = trace.wait_for_v6(
-            self.paths.proxy_url, timeout=self.hop_trace_timeout,
-            interval=self.hop_trace_interval, probe=self._v6_probe,
-            stop_event=self.stop_event,
-        )
-        if value:
-            self.log(f"new egress: {value}")
-        else:
-            self.log("the new address did not come up in time")
-        return value
+        value = self._wait_hop_egress()
+        if value or self.stop_event.is_set():
+            return value
+        err = self._drain_usque_errors()
+        if err == PINNED_KEY_ERROR and not self._hop_reregistered:
+            self._hop_reregistered = True
+            if self._reregister_and_start():
+                value = self._wait_hop_egress()
+                if value or self.stop_event.is_set():
+                    return value
+            err = self._drain_usque_errors() or err
+        if err == PINNED_KEY_ERROR:
+            self._hop_error = PINNED_KEY_ERROR
+        elif err == NETWORK_ERROR:
+            self._hop_error = NETWORK_ERROR
+        return ""
 
     def rotate(self, reason: str = "limit") -> None:
         if self.stop_event.is_set():
             return
+        self._hop_reregistered = False
         now = time.time()
         old = self._v6_probe()
         if self.stop_event.is_set():
@@ -546,6 +767,12 @@ class Daemon:
             value = self._hop_once()
             if not value:
                 self.log(f"try {attempt}: tunnel repair failed")
+                if self._hop_error == PINNED_KEY_ERROR:
+                    self.log("WARP endpoint key mismatch persists — stopping this rotation")
+                    break
+                if self._hop_error == NETWORK_ERROR:
+                    self.log("network is unreachable — stopping this rotation until the network returns")
+                    break
                 continue
             got_value = True
             with self._state_lock:
@@ -574,12 +801,22 @@ class Daemon:
                 hops = state.hopped(self.state, new, time.time())
                 state.save_state(self.paths.state_file, self.state)
             self.egress_ok = True
+            self.last_tunnel_error = ""
+            self._egress_failures = 0
+            self._next_repair = 0.0
+            self._repair_backoff = REPAIR_BACKOFF_MIN
+            self._repair_resume = False
             self.log(f"rotated #{hops}: {old or '?'} -> {new} ✓")
             if self.stop_event.wait(self.post_hop_delay):
                 return
-            self._resumer.resume("proxy")
+            self._resumer.resume("proxy", allow_fallback=self._wall_recent())
         elif not self.stop_event.is_set():
             with self._state_lock:
                 state.failed(self.state, time.time())
                 state.save_state(self.paths.state_file, self.state)
+            self.egress_ok = False
+            self._repair_resume = True
+            self._egress_failures = max(
+                self._egress_failures, EGRESS_REPAIR_AFTER - 1)
+            self._next_egress_retry = time.monotonic() + REPAIR_PROBE_DELAY
             self.log("rotation failed — will try again on the next limit")

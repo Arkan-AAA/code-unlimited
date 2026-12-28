@@ -24,6 +24,18 @@ FALLBACK_AAAA = {
 }
 MAX_HEADER = 64 * 1024
 CACHE_TTL = 300
+EDGE_TRACE_ENV = "CU_EDGE_TRACE"
+
+
+def enable_nodelay(sock: socket.socket) -> None:
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    except OSError:
+        pass
+
+
+def should_log_connects() -> bool:
+    return os.environ.get(EDGE_TRACE_ENV, "").strip().lower() in ("1", "true", "yes", "on")
 
 _log_lock = threading.Lock()
 _cache_lock = threading.Lock()
@@ -161,7 +173,8 @@ def handle(client: socket.socket, upstream: Tuple[str, int], log_path,
                     else:
                         out.append(ln)
                 head = b"\r\n".join(out)
-                log_line(log_path, f"v6 {host}:{port} -> {new_target}")
+                if should_log_connects():
+                    log_line(log_path, f"v6 {host}:{port} -> {new_target}")
 
         try:
             upstream_sock = socket.create_connection(upstream, timeout=15)
@@ -169,6 +182,7 @@ def handle(client: socket.socket, upstream: Tuple[str, int], log_path,
             log_line(log_path, f"ERROR upstream {upstream}: {exc}")
             send_502(client)
             return
+        enable_nodelay(upstream_sock)
         client.settimeout(None)
         upstream_sock.settimeout(None)
         try:
@@ -240,6 +254,7 @@ class EdgeProxyServer:
                 continue
             except OSError:
                 break
+            enable_nodelay(client)
             threading.Thread(target=handle, args=(client, self.upstream, self.log_path, self._resolve),
                              daemon=True).start()
 

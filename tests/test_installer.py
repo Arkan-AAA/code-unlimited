@@ -273,7 +273,7 @@ class FullInstallTest(TempCase):
         src = self.root / "release"
         pkg = src / "code_unlimited"
         pkg.mkdir(parents=True, exist_ok=True)
-        (pkg / "__init__.py").write_text('__version__ = "0.1.0"\n')
+        (pkg / "__init__.py").write_text('__version__ = "0.1.1"\n')
         return src
 
     def run_install(self, **kwargs):
@@ -308,7 +308,7 @@ class FullInstallTest(TempCase):
         self.assertTrue(cfg["installed_opencode"])
         self.assertEqual(cfg["autostart_kind"], "")
         self.assertFalse(cfg["path_modified"])
-        self.assertEqual(cfg["version"], "0.1.0")
+        self.assertEqual(cfg["version"], "0.1.1")
         self.assertTrue(any("usque" in url for url in self.downloads))
         self.assertTrue(any("opencode.ai" in url for url in self.downloads))
 

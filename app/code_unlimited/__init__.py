@@ -3,4 +3,4 @@
 Cross-platform Python core (stdlib only). See README.md.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
