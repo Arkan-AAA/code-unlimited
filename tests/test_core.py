@@ -88,7 +88,7 @@ class PathsOpenCodeTest(TempCase):
 class ConfigTest(TempCase):
     def test_roundtrip_and_defaults(self):
         cfg = config_mod.load_config(self.paths)
-        self.assertEqual(cfg["version"], "0.1.3")
+        self.assertEqual(cfg["version"], "0.1.4")
         self.assertIsInstance(cfg["profile_blocks"], list)
         self.assertEqual(cfg["service_env"], {})
         cfg["service_env"]["path"] = "/x"
@@ -105,7 +105,7 @@ class ConfigTest(TempCase):
         self.paths.config_file.parent.mkdir(parents=True, exist_ok=True)
         self.paths.config_file.write_text("{bad", encoding="utf-8")
         cfg = config_mod.load_config(self.paths)
-        self.assertEqual(cfg["version"], "0.1.3")
+        self.assertEqual(cfg["version"], "0.1.4")
         self.assertEqual(cfg["profile_blocks"], [])
 
 

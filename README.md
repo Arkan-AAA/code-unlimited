@@ -147,7 +147,7 @@ $env:CU_UNINSTALL = "1"; irm https://raw.githubusercontent.com/Arkan-AAA/code-un
 Примеры:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Arkan-AAA/code-unlimited/main/install.sh | bash -s -- --version v0.1.3 --no-autostart
+curl -fsSL https://raw.githubusercontent.com/Arkan-AAA/code-unlimited/main/install.sh | bash -s -- --version v0.1.4 --no-autostart
 ```
 
 Для тестовых/изолированных установок поддерживаются переменные окружения `CU_HOME`, `CU_DATA_HOME`, `CU_CONFIG_HOME`, `CU_BIN_DIR`, `CU_OPENCODE_DATA`, `CU_LISTEN_PORT`, `CU_USQUE_PORT`, `CU_CONTROL_PORT`, `CU_REAL_BIN`, `CU_VERSION` (и `CU_NO_AUTOSTART=1`, `CU_NO_PATH=1`, `CU_UNINSTALL=1` для `install.ps1`).
