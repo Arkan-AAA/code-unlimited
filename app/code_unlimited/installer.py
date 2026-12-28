@@ -53,7 +53,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory="{app}"
+WorkingDirectory={app}
 Environment="PYTHONPATH={app}"
 ExecStart=/usr/bin/env python3 -m code_unlimited daemon
 Restart=always
@@ -635,6 +635,13 @@ def _systemd_install(paths: Paths, log: Log) -> bool:
             detail = (res.stderr or res.stdout or "").strip() if res is not None else "systemctl unavailable"
             log(f"systemd {' '.join(args)} failed: {detail}")
             return False
+    desktop = paths.autostart_dir / "code-unlimited.desktop"
+    try:
+        if desktop.exists():
+            desktop.unlink()
+            log("autostart: removed the stale desktop autostart file")
+    except OSError:
+        pass
     log("autostart: systemd user unit code-unlimited.service is enabled")
     return True
 

@@ -407,6 +407,27 @@ class FullInstallTest(TempCase):
             self.assertIn(installer.PATH_BEGIN, (self.home / ".profile").read_text())
 
 
+class SystemdUnitTest(TempCase):
+    def test_unit_template_working_directory_is_unquoted(self):
+        text = installer.UNIT_TEMPLATE.format(app="/home/u/.local/share/code-unlimited/app")
+        self.assertIn("WorkingDirectory=/home/u/.local/share/code-unlimited/app\n", text)
+        self.assertNotIn('WorkingDirectory="', text)
+
+    def test_systemd_install_removes_desktop_fallback(self):
+        desktop = self.paths.autostart_dir / "code-unlimited.desktop"
+        desktop.parent.mkdir(parents=True, exist_ok=True)
+        desktop.write_text("old", encoding="utf-8")
+        result = mock.Mock(returncode=0, stdout="", stderr="")
+        logs = []
+        with mock.patch.object(installer, "_systemctl", return_value=result):
+            kind = installer.autostart_install(self.paths, {}, logs.append)
+        self.assertEqual(kind, "systemd")
+        unit = (self.paths.systemd_user_dir / "code-unlimited.service").read_text(encoding="utf-8")
+        self.assertIn(f"WorkingDirectory={self.paths.app_dir}\n", unit)
+        self.assertFalse(desktop.exists())
+        self.assertTrue(any("desktop autostart" in m for m in logs))
+
+
 class ServiceSyncTest(TempCase):
     def test_sync_restarts_only_running_service(self):
         cfg = {"service_env": {"path": "/x", "previous": {}, "written": {}}}
