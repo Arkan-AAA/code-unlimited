@@ -202,6 +202,7 @@ class Daemon:
             "reregistrations": int(self.reregistrations),
             "last_repair": int(self.last_repair),
             "rotating": rotating,
+            "usque_transport": self._usque_transport() or "quic",
             "ready": bool(self.egress_ok and edge_alive and usque_alive and not rotating),
         }
 
@@ -220,6 +221,40 @@ class Daemon:
     def _save_state(self) -> None:
         with self._state_lock:
             state.save_state(self.paths.state_file, self.state)
+
+    def _usque_transport(self) -> str:
+        with self._state_lock:
+            value = self.state.get("usque_transport")
+        if value == usque.TRANSPORT_HTTP2:
+            return usque.TRANSPORT_HTTP2
+        return ""
+
+    def _configure_usque_transport(self) -> None:
+        if self.usque is None:
+            return
+        setter = getattr(self.usque, "set_transport", None)
+        if not callable(setter):
+            return
+        transport = self._usque_transport()
+        sni = usque.HTTP2_SNI if transport == usque.TRANSPORT_HTTP2 else ""
+        try:
+            setter(transport, sni)
+        except Exception as exc:
+            self.log(f"could not configure usque transport: {exc}")
+
+    def _enable_http2_fallback(self, reason: str = "") -> bool:
+        if self._usque_transport() == usque.TRANSPORT_HTTP2:
+            return False
+        with self._state_lock:
+            self.state["usque_transport"] = usque.TRANSPORT_HTTP2
+            state.save_state(self.paths.state_file, self.state)
+        self._configure_usque_transport()
+        why = f" ({reason})" if reason else ""
+        self.log(
+            f"tunnel blocked over QUIC/SNI{why} — switching usque to HTTP/2 "
+            f"with SNI {usque.HTTP2_SNI}"
+        )
+        return True
 
     # ------------------------------------------------------------ lifecycle
     def run(self) -> int:
@@ -347,6 +382,29 @@ class Daemon:
             self.egress_ok = False
             self._next_egress_retry = time.monotonic() + EGRESS_RETRY
             err = self._drain_usque_errors()
+            if err == NETWORK_ERROR and self._enable_http2_fallback(err):
+                self._stop_usque()
+                wait_port_closed(self.paths.usque_port, timeout=3.0)
+                if self.stop_event.is_set():
+                    return
+                if self._start_usque() and wait_port_open(
+                        self.paths.usque_port, timeout=self.usque_start_timeout,
+                        stop_event=self.stop_event):
+                    value = trace.wait_for_v6(
+                        self.paths.proxy_url, timeout=self.startup_trace_timeout,
+                        interval=min(2.0, max(0.1, self.hop_trace_interval)),
+                        probe=self._v6_probe, stop_event=self.stop_event,
+                    )
+                    if value:
+                        with self._state_lock:
+                            self.state["current"] = value
+                            state.save_state(self.paths.state_file, self.state)
+                        self.egress_ok = True
+                        self.last_tunnel_error = ""
+                        self._egress_failures = 0
+                        self.log(f"OpenCode egress is IPv6 WARP: {value}")
+                        return
+                    err = self._drain_usque_errors() or err
             if err == PINNED_KEY_ERROR:
                 self.log("usque reports a TLS endpoint key mismatch — will re-register")
                 self._egress_failures = max(self._egress_failures, EGRESS_REPAIR_AFTER - 1)
@@ -391,6 +449,7 @@ class Daemon:
     def _start_usque(self) -> bool:
         if self.usque is None:
             self.usque = self._usque_factory(self.paths)
+        self._configure_usque_transport()
         if self.usque.alive():
             return True
         try:
@@ -613,6 +672,9 @@ class Daemon:
                 self._repair_failed()
                 return False
         else:
+            if (self._usque_transport() != usque.TRANSPORT_HTTP2
+                    and (err == NETWORK_ERROR or self.repair_failures >= 1)):
+                self._enable_http2_fallback(err or "repair retry")
             self.log("WARP tunnel is not passing traffic — reconnecting")
             self._stop_usque()
             wait_port_closed(self.paths.usque_port, timeout=3.0)
@@ -732,6 +794,18 @@ class Daemon:
         if value or self.stop_event.is_set():
             return value
         err = self._drain_usque_errors()
+        if err == NETWORK_ERROR and self._enable_http2_fallback(err):
+            self._stop_usque()
+            wait_port_closed(self.paths.usque_port, timeout=3.0)
+            if self.stop_event.is_set():
+                return ""
+            if self._start_usque() and wait_port_open(
+                    self.paths.usque_port, timeout=self.usque_start_timeout,
+                    stop_event=self.stop_event):
+                value = self._wait_hop_egress()
+                if value or self.stop_event.is_set():
+                    return value
+                err = self._drain_usque_errors() or err
         if err == PINNED_KEY_ERROR and not self._hop_reregistered:
             self._hop_reregistered = True
             if self._reregister_and_start():

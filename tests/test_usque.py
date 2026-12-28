@@ -149,6 +149,29 @@ class UsqueProcessTest(TempCase):
         # stop when already stopped is safe
         up.stop()
 
+    def test_command_http2_uses_custom_sni(self):
+        up = usque.UsqueProcess(self.paths, transport=usque.TRANSPORT_HTTP2)
+        cmd = up.command()
+        self.assertEqual(
+            cmd[4:],
+            ["-b", "127.0.0.1", "-p", str(self.paths.usque_port),
+             "--http2", "-s", "cloudflare.com"],
+        )
+
+    def test_set_transport_updates_command(self):
+        up = usque.UsqueProcess(self.paths)
+        up.set_transport(usque.TRANSPORT_HTTP2, "cloudflare.com")
+        self.assertEqual(
+            up.command()[4:],
+            ["-b", "127.0.0.1", "-p", str(self.paths.usque_port),
+             "--http2", "-s", "cloudflare.com"],
+        )
+        up.set_transport()
+        self.assertEqual(
+            up.command()[4:],
+            ["-b", "127.0.0.1", "-p", str(self.paths.usque_port)],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

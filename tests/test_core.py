@@ -124,6 +124,14 @@ class StateTest(TempCase):
         self.paths.state_file.write_text("not json", encoding="utf-8")
         self.assertEqual(state.load_state(self.paths.state_file)["hops"], 0)
 
+    def test_usque_transport_roundtrip(self):
+        st = state.load_state(self.paths.state_file)
+        self.assertEqual(st["usque_transport"], "")
+        st["usque_transport"] = "http2"
+        state.save_state(self.paths.state_file, st)
+        again = state.load_state(self.paths.state_file)
+        self.assertEqual(again["usque_transport"], "http2")
+
     def test_m64_and_burn(self):
         self.assertEqual(state.m64("2A09:BAC5:47EE:2969:0:0:420:1A"), "2a09:bac5:47ee:2969")
         now = 1_800_000_000
