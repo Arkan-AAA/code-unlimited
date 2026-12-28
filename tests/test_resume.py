@@ -101,6 +101,10 @@ class DesktopGuiDetectionTest(TempCase):
         pair_gui.write_bytes(b"gui")
         self.assertTrue(resume_mod.is_desktop_gui(pair_gui, windows=True))
         self.assertTrue(resume_mod.is_desktop_gui(root / "opencode-desktop.exe", windows=True))
+        portable = self.root / "Programs" / "opencode-cli" / "opencode.exe"
+        portable.parent.mkdir(parents=True)
+        portable.write_bytes(b"cli")
+        self.assertFalse(resume_mod.is_desktop_gui(portable, windows=True))
 
 
 class BuildEnvTest(unittest.TestCase):

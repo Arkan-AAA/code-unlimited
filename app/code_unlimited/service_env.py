@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from .paths import Paths
 
@@ -23,7 +23,7 @@ def _read(path: Path) -> Optional[Dict[str, Any]]:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return None
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise ServiceEnvError(f"{path}: cannot read: {exc}") from exc
     try:
         data = json.loads(raw)
@@ -46,20 +46,42 @@ def _load(path: Path) -> Dict[str, Any]:
     return {} if data is None else data
 
 
-def _save(path: Path, data: Dict[str, Any]) -> None:
+def _save(path: Path, data: Dict[str, Any],
+          before_replace: Optional[Callable[[], None]] = None) -> None:
     tmp = path.with_name(path.name + f".tmp.{os.getpid()}")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         if os.name != "nt":
             os.chmod(tmp, 0o600)
+        if before_replace is not None:
+            try:
+                before_replace()
+            except ServiceEnvError:
+                raise
+            except (OSError, UnicodeError) as exc:
+                raise ServiceEnvError(
+                    f"cannot save code-unlimited config before writing {path}: {exc}"
+                ) from exc
         os.replace(tmp, path)
-    except OSError as exc:
+    except ServiceEnvError:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+    except (OSError, UnicodeError) as exc:
         try:
             tmp.unlink()
         except OSError:
             pass
         raise ServiceEnvError(f"{path}: cannot write: {exc}") from exc
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def desired_env(paths: Paths) -> Dict[str, str]:
@@ -79,6 +101,7 @@ def _restore_record(path: Path, record: Dict[str, Any], log) -> None:
     previous = record.get("previous")
     if not isinstance(previous, dict):
         previous = {}
+    changed = False
 
     for key in MANAGED_KEYS:
         expected = written.get(key)
@@ -95,7 +118,10 @@ def _restore_record(path: Path, record: Dict[str, Any], log) -> None:
             env[key] = value if isinstance(value, str) else str(value)
         else:
             env.pop(key, None)
+        changed = True
 
+    if not changed:
+        return
     if env:
         data["env"] = env
     else:
@@ -104,7 +130,8 @@ def _restore_record(path: Path, record: Dict[str, Any], log) -> None:
     log(f"restored OpenCode service env in {path}")
 
 
-def apply_service_env(paths: Paths, cfg: Dict[str, Any], log) -> None:
+def apply_service_env(paths: Paths, cfg: Dict[str, Any], log,
+                      persist: Optional[Callable[[], None]] = None) -> None:
     path = paths.opencode_service_config
     data = _load(path)
     record = cfg.get("service_env")
@@ -136,12 +163,21 @@ def apply_service_env(paths: Paths, cfg: Dict[str, Any], log) -> None:
     desired = desired_env(paths)
     env.update(desired)
     data["env"] = env
-    _save(path, data)
+    had_record = "service_env" in cfg
+    old_record = cfg.get("service_env")
     cfg["service_env"] = {
         "path": str(path),
         "previous": new_previous,
         "written": desired,
     }
+    try:
+        _save(path, data, before_replace=persist)
+    except BaseException:
+        if had_record:
+            cfg["service_env"] = old_record
+        else:
+            cfg.pop("service_env", None)
+        raise
     log(f"configured OpenCode service env in {path}")
 
 

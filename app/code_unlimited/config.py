@@ -22,6 +22,7 @@ DEFAULTS: Dict[str, Any] = {
     "displaced_cli": "",
     "path_modified": False,
     "profile_blocks": [],
+    "service_env": {},
     "autostart_kind": "",
     "installed_at": "",
     "updated_at": "",
@@ -44,6 +45,7 @@ def default_config(now: Optional[float] = None) -> Dict[str, Any]:
     now = time.time() if now is None else now
     cfg = dict(DEFAULTS)
     cfg["profile_blocks"] = []
+    cfg["service_env"] = {}
     cfg["installed_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
     cfg["updated_at"] = cfg["installed_at"]
     return cfg

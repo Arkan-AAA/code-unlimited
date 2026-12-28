@@ -86,6 +86,70 @@ class ApplyRestoreTest(TempCase):
         self.assertEqual(p.read_text(encoding="utf-8"), "{bad")
         self.assertEqual(cfg, {})
 
+    def test_invalid_utf8_and_unencodable_json_raise_service_env_error(self):
+        p = self.paths.opencode_service_config
+        p.parent.mkdir(parents=True)
+        for raw in (b"\xff\xfe", b'{"note": "\\ud800"}'):
+            p.write_bytes(raw)
+            cfg = {}
+            with self.assertRaises(service_env.ServiceEnvError):
+                service_env.apply_service_env(self.paths, cfg, lambda m: None)
+            self.assertEqual(p.read_bytes(), raw)
+            self.assertEqual(cfg, {})
+            ok, _detail = service_env.check_service_env(self.paths)
+            self.assertFalse(ok)
+
+    def test_restore_invalid_utf8_raises_and_keeps_record(self):
+        cfg = {}
+        p = self.paths.opencode_service_config
+        service_env.apply_service_env(self.paths, cfg, lambda m: None)
+        record = dict(cfg["service_env"])
+        p.write_bytes(b"\xff\xfe")
+        with self.assertRaises(service_env.ServiceEnvError):
+            service_env.restore_service_env(self.paths, cfg, lambda m: None)
+        self.assertEqual(cfg["service_env"], record)
+        self.assertEqual(p.read_bytes(), b"\xff\xfe")
+
+    def test_persist_runs_before_service_json_is_written(self):
+        p = self.paths.opencode_service_config
+        p.parent.mkdir(parents=True)
+        p.write_text('{"password": "pw"}', encoding="utf-8")
+        cfg = {}
+        seen = []
+        service_env.apply_service_env(
+            self.paths, cfg, lambda m: None,
+            persist=lambda: seen.append(json.loads(p.read_text(encoding="utf-8"))),
+        )
+        self.assertEqual(seen, [{"password": "pw"}])
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8"))["env"]["HTTPS_PROXY"],
+                         self.paths.proxy_url)
+
+    def test_persist_failure_does_not_write_service_json(self):
+        p = self.paths.opencode_service_config
+        p.parent.mkdir(parents=True)
+        p.write_text('{"password": "pw"}', encoding="utf-8")
+        cfg = {}
+        with self.assertRaises(service_env.ServiceEnvError):
+            service_env.apply_service_env(
+                self.paths, cfg, lambda m: None,
+                persist=lambda: (_ for _ in ()).throw(OSError("disk full")),
+            )
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8")), {"password": "pw"})
+        self.assertNotIn("service_env", cfg)
+        self.assertEqual(list(p.parent.glob("*.tmp.*")), [])
+
+    def test_restore_noop_when_managed_keys_already_absent(self):
+        cfg = {}
+        p = self.paths.opencode_service_config
+        service_env.apply_service_env(self.paths, cfg, lambda m: None)
+        data = json.loads(p.read_text(encoding="utf-8"))
+        data.pop("env")
+        p.write_text(json.dumps(data), encoding="utf-8")
+        logs = []
+        service_env.restore_service_env(self.paths, cfg, logs.append)
+        self.assertEqual(logs, [])
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8")), {})
+
     def test_path_change_restores_old_file_then_applies_new(self):
         old = self.paths.opencode_service_config
         old_cfg = {}

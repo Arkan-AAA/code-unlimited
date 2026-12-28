@@ -327,6 +327,42 @@ class FullInstallTest(TempCase):
         self.assertEqual(data["env"]["KEEP"], "1")
         self.assertEqual(data["env"]["HTTPS_PROXY"], self.paths.proxy_url)
 
+    def test_install_with_broken_service_json_warns_and_continues(self):
+        p = self.paths.opencode_service_config
+        p.parent.mkdir(parents=True)
+        for raw in (b"{bad", b"\xff\xfe"):
+            with self.subTest(raw=raw):
+                self.logs.clear()
+                p.write_bytes(raw)
+                code = self.run_install(no_autostart=True, no_path=True)
+                self.assertEqual(code, 0)
+                self.assertEqual(p.read_bytes(), raw)
+                self.assertTrue(any("service env was not configured" in m for m in self.logs))
+                saved = json.loads(self.paths.config_file.read_text(encoding="utf-8"))
+                self.assertFalse(saved.get("service_env"))
+                self.assertTrue(installer.is_shim(self.paths.shim_path))
+                self.assertTrue(self.paths.vendor_opencode_bin.is_file())
+
+    def test_install_persists_service_env_backup_before_writing_service_json(self):
+        p = self.paths.opencode_service_config
+        p.parent.mkdir(parents=True)
+        p.write_text('{"password": "pw"}', encoding="utf-8")
+        observed = []
+        real_save = installer.save_config
+
+        def checking_save(paths, cfg):
+            if cfg.get("service_env"):
+                observed.append(json.loads(p.read_text(encoding="utf-8")).get("env"))
+            real_save(paths, cfg)
+
+        with mock.patch.object(installer, "save_config", side_effect=checking_save):
+            code = self.run_install(no_autostart=True, no_path=True)
+        self.assertEqual(code, 0)
+        self.assertTrue(observed)
+        self.assertIsNone(observed[0])
+        self.assertEqual(json.loads(p.read_text(encoding="utf-8"))["env"]["HTTPS_PROXY"],
+                         self.paths.proxy_url)
+
     def test_install_aborts_on_legacy(self):
         legacy = self.home / ".local" / "share" / "opencode-unlimited" / "scripts" / "zen-guard.sh"
         legacy.parent.mkdir(parents=True)
@@ -402,6 +438,24 @@ class ServiceStopTest(TempCase):
             "/home/u/.local/bin/opencode serve --service"))
         self.assertFalse(installer._looks_like_service_cmdline("/usr/bin/other --service"))
         self.assertFalse(installer._looks_like_service_cmdline("opencode run chat"))
+
+    def test_process_cmdline_linux_and_windows(self):
+        with mock.patch.object(installer.Path, "read_bytes",
+                               return_value=b"opencode\x00serve\x00--service\x00"):
+            self.assertEqual(installer._process_cmdline(4321, windows=False),
+                             "opencode serve --service")
+        proc = mock.Mock(returncode=0, stdout="C:\\OpenCode\\opencode.exe serve --service\r\n",
+                         stderr="")
+        with mock.patch.object(installer.subprocess, "run", return_value=proc) as run:
+            self.assertEqual(installer._process_cmdline(4321, windows=True),
+                             "C:\\OpenCode\\opencode.exe serve --service")
+        script = run.call_args[0][0][-1]
+        self.assertIn("Win32_Process", script)
+        self.assertIn("ProcessId=4321", script)
+        with mock.patch.object(installer.subprocess, "run", side_effect=OSError("nope")):
+            self.assertEqual(installer._process_cmdline(4321, windows=True), "")
+        with mock.patch.object(installer.Path, "read_bytes", side_effect=OSError("nope")):
+            self.assertEqual(installer._process_cmdline(4321, windows=False), "")
 
     def test_fallback_kills_only_verified_service(self):
         paths = self.paths

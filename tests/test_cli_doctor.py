@@ -84,6 +84,12 @@ class DoctorTest(TempCase):
         self.assertEqual(code, 1)
         self.assertTrue(any(l.startswith("[fail]") and "service env" in l for l in self.lines))
 
+    def test_invalid_utf8_service_env_fails(self):
+        self.paths.opencode_service_config.write_bytes(b"\xff\xfe")
+        code = self._run()
+        self.assertEqual(code, 1)
+        self.assertTrue(any(l.startswith("[fail]") and "service env" in l for l in self.lines))
+
 
 class CliTest(TempCase):
     def _out(self, fn, *a, **kw):

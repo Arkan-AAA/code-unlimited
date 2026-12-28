@@ -796,7 +796,8 @@ def install(paths: Paths, source_dir: Path, no_autostart: bool = False,
     ensure_opencode(paths, cfg, log)
     write_shims(paths, cfg, log)
     try:
-        service_env.apply_service_env(paths, cfg, log)
+        service_env.apply_service_env(
+            paths, cfg, log, persist=lambda: save_config(paths, cfg))
     except service_env.ServiceEnvError as exc:
         log(f"warning: OpenCode service env was not configured: {exc}")
 

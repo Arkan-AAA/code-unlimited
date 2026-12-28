@@ -90,6 +90,10 @@ class ConfigTest(TempCase):
         cfg = config_mod.load_config(self.paths)
         self.assertEqual(cfg["version"], "0.1.1")
         self.assertIsInstance(cfg["profile_blocks"], list)
+        self.assertEqual(cfg["service_env"], {})
+        cfg["service_env"]["path"] = "/x"
+        self.assertEqual(config_mod.load_config(self.paths)["service_env"], {})
+        cfg = config_mod.load_config(self.paths)
         cfg["real_opencode"] = "/usr/bin/opencode"
         cfg["profile_blocks"] = ["/h/.profile"]
         config_mod.save_config(self.paths, cfg)

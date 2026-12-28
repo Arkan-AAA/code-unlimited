@@ -42,8 +42,8 @@ def _is_desktop_gui_at(path: Path, windows: bool) -> bool:
         ):
             return True
         parts = [part.lower() for part in path.parts]
-        for first, second in zip(parts, parts[1:]):
-            if first == "programs" and second.startswith("opencode"):
+        for first, second, third in zip(parts, parts[1:], parts[2:]):
+            if first == "local" and second == "programs" and third.startswith("opencode"):
                 return True
         return False
     name = path.name
