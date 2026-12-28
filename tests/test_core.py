@@ -54,6 +54,37 @@ class PathsTest(TempCase):
             Paths.from_env({"CU_HOME": str(home), "CU_LISTEN_PORT": "70000"})
 
 
+class PathsOpenCodeTest(TempCase):
+    def test_xdg_roots_and_service_paths(self):
+        home = self.root / "h4"
+        p = Paths.from_env({
+            "HOME": str(home),
+            "XDG_DATA_HOME": str(self.root / "xd"),
+            "XDG_CONFIG_HOME": str(self.root / "xc"),
+            "XDG_STATE_HOME": str(self.root / "xs"),
+        })
+        self.assertEqual(p.opencode_data, self.root / "xd" / "opencode")
+        self.assertEqual(p.opencode_config_dir, self.root / "xc" / "opencode")
+        self.assertEqual(p.opencode_state_dir, self.root / "xs" / "opencode")
+        self.assertEqual(p.opencode_service_config, self.root / "xc" / "opencode" / "service.json")
+        self.assertEqual(p.opencode_service_registration, self.root / "xs" / "opencode" / "service.json")
+
+    def test_config_dir_override_and_cu_home_isolation(self):
+        home = self.root / "h5"
+        custom = self.root / "custom-oc"
+        p = Paths.from_env({
+            "CU_HOME": str(home),
+            "OPENCODE_CONFIG_DIR": str(custom),
+            "XDG_DATA_HOME": str(self.root / "xd"),
+            "XDG_CONFIG_HOME": str(self.root / "xc"),
+            "XDG_STATE_HOME": str(self.root / "xs"),
+        })
+        self.assertEqual(p.opencode_config_dir, custom)
+        self.assertEqual(p.opencode_service_config, custom / "service.json")
+        self.assertEqual(p.opencode_data, home / ".local" / "share" / "opencode")
+        self.assertEqual(p.opencode_state_dir, home / ".local" / "state" / "opencode")
+
+
 class ConfigTest(TempCase):
     def test_roundtrip_and_defaults(self):
         cfg = config_mod.load_config(self.paths)

@@ -77,6 +77,8 @@ class DaemonRecoveryTests(unittest.TestCase):
             config=self.root / "config",
             bin_dir=self.root / "bin",
             opencode_data=self.root / "opencode",
+            opencode_config_dir=self.root / ".config" / "opencode",
+            opencode_state_dir=self.root / ".local" / "state" / "opencode",
             listen_port=41000,
             usque_port=41001,
             control_port=41009,

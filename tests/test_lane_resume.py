@@ -49,6 +49,8 @@ class ResumeFallbackTests(unittest.TestCase):
             config=root / "config",
             bin_dir=root / "bin",
             opencode_data=root / "opencode",
+            opencode_config_dir=root / ".config" / "opencode",
+            opencode_state_dir=root / ".local" / "state" / "opencode",
         )
         self.logs = []
         self.launched = []

@@ -22,6 +22,8 @@ def make_paths(home: Path, **overrides) -> Paths:
         config=home / ".config" / "code-unlimited",
         bin_dir=home / ".local" / "bin",
         opencode_data=home / ".local" / "share" / "opencode",
+        opencode_config_dir=home / ".config" / "opencode",
+        opencode_state_dir=home / ".local" / "state" / "opencode",
         listen_port=41000,
         usque_port=41001,
         control_port=41009,

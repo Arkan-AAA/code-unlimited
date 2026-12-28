@@ -28,6 +28,14 @@ def _parse_port(env: Mapping[str, str], key: str, default: int) -> int:
     return port
 
 
+def _xdg_dir(env: Mapping[str, str], home: Path, key: str, fallback) -> Path:
+    if not env.get("CU_HOME"):
+        raw = env.get(key)
+        if raw:
+            return Path(raw).expanduser()
+    return home.joinpath(*fallback)
+
+
 @dataclass(frozen=True)
 class Paths:
     home: Path
@@ -35,6 +43,8 @@ class Paths:
     config: Path
     bin_dir: Path
     opencode_data: Path
+    opencode_config_dir: Path
+    opencode_state_dir: Path
     listen_port: int = 40000
     usque_port: int = 40001
     control_port: int = 40009
@@ -52,13 +62,16 @@ class Paths:
         bin_dir = Path(env.get("CU_BIN_DIR") or (home / ".local" / "bin")).expanduser()
 
         oc_raw = env.get("CU_OPENCODE_DATA")
-        xdg = env.get("XDG_DATA_HOME")
         if oc_raw:
             opencode_data = Path(oc_raw).expanduser()
-        elif xdg and not env.get("CU_HOME") and os.name != "nt":
-            opencode_data = Path(xdg).expanduser() / "opencode"
         else:
-            opencode_data = home / ".local" / "share" / "opencode"
+            opencode_data = _xdg_dir(env, home, "XDG_DATA_HOME", (".local", "share")) / "opencode"
+        config_override = env.get("OPENCODE_CONFIG_DIR")
+        if config_override:
+            opencode_config_dir = Path(config_override).expanduser()
+        else:
+            opencode_config_dir = _xdg_dir(env, home, "XDG_CONFIG_HOME", (".config",)) / "opencode"
+        opencode_state_dir = _xdg_dir(env, home, "XDG_STATE_HOME", (".local", "state")) / "opencode"
 
         return cls(
             home=home,
@@ -66,6 +79,8 @@ class Paths:
             config=config,
             bin_dir=bin_dir,
             opencode_data=opencode_data,
+            opencode_config_dir=opencode_config_dir,
+            opencode_state_dir=opencode_state_dir,
             listen_port=_parse_port(env, "CU_LISTEN_PORT", 40000),
             usque_port=_parse_port(env, "CU_USQUE_PORT", 40001),
             control_port=_parse_port(env, "CU_CONTROL_PORT", 40009),
@@ -159,6 +174,15 @@ class Paths:
     @property
     def autostart_dir(self) -> Path:
         return self.home / ".config" / "autostart"
+
+    # --- opencode config/state/service -----------------------------------
+    @property
+    def opencode_service_config(self) -> Path:
+        return self.opencode_config_dir / "service.json"
+
+    @property
+    def opencode_service_registration(self) -> Path:
+        return self.opencode_state_dir / "service.json"
 
     # --- opencode data (read/resume only) --------------------------------
     @property
