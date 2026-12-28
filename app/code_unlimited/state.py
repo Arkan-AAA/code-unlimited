@@ -39,6 +39,7 @@ def default_state() -> Dict[str, Any]:
         "backoff_until": 0,
         "hop_counted": 0,
         "current": "",
+        "usque_transport": "",
     }
 
 
@@ -63,6 +64,7 @@ def load_state(path: Path) -> Dict[str, Any]:
         except (TypeError, ValueError):
             out[key] = 0
     out["current"] = str(out.get("current") or "")
+    out["usque_transport"] = str(out.get("usque_transport") or "")
     return out
 
 

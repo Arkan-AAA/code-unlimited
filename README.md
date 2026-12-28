@@ -72,6 +72,7 @@ code-unlimited version         версия
 
   Он запускает настоящий OpenCode через прокси и не зависит от того, какой `opencode` первым нашёлся в PATH.
 - Если WARP не может зарегистрироваться или все выданные `/64` заняты — демон подождёт и повторит; `hop` крутит туннель вручную.
+- Если провайдер блокирует QUIC или TLS SNI `consumer-masque.cloudflareclient.com`, демон автоматически переключает usque на HTTP/2 (`--http2 -s cloudflare.com`) и запоминает это в `guard/state.json`; после переключения usque больше не возвращается на QUIC сам.
 
 ## Как это работает
 
@@ -88,7 +89,7 @@ opencode / code-unlimited run
 code-unlimited daemon (localhost:40009 — control API: /status, /hop, /shutdown)
   ├─ следит за логом и базой OpenCode (ошибки лимита)
   ├─ при лимите: переподключает WARP-туннель → новый IPv6 /64 (регистрация — только если конфига нет или туннель не поднялся)
-  ├─ следит за egress и сам лечит туннель: переподключает usque, при TLS-несовпадении ключа endpoint перерегистрирует WARP-идентичность
+  ├─ следит за egress и сам лечит туннель: переподключает usque, при блокировке QUIC/SNI переводит его на HTTP/2, при TLS-несовпадении ключа endpoint перерегистрирует WARP-идентичность
   ├─ помнит «сожжённые» /64 в state.json, при занятости всех — ждёт суточный сброс (~01:05 UTC)
   └─ после ротации отправляет `continue` в зависшие чаты (SQLite OpenCode)
 ```
@@ -99,7 +100,7 @@ code-unlimited daemon (localhost:40009 — control API: /status, /hop, /shutdown
 - На Linux автозапуск — systemd user unit `code-unlimited.service` (fallback — `~/.config/autostart`).
 - На Windows автозапуск — `code-unlimited.vbs` в папке Startup текущего пользователя; системный PATH не меняется.
 - Состояние guard'а: `guard/state.json` (текущий IPv6, счётчик ротаций, чёрный список `/64`).
-- `code-unlimited status` показывает в том числе `egress_ok`, `last_tunnel_error`, `repairs`, `repair_failures`, `reregistrations` и `last_repair`.
+- `code-unlimited status` показывает в том числе `egress_ok`, `last_tunnel_error`, `usque_transport`, `repairs`, `repair_failures`, `reregistrations` и `last_repair`.
 
 ## Ограничения
 

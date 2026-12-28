@@ -14,6 +14,8 @@ PROXY_ENV_KEYS = (
     "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
     "http_proxy", "https_proxy", "all_proxy",
 )
+TRANSPORT_HTTP2 = "http2"
+HTTP2_SNI = "cloudflare.com"
 
 
 def clean_env(env: Optional[dict] = None) -> dict:
@@ -99,18 +101,30 @@ class UsqueProcess:
     """Runs `usque http-proxy` as a supervised child process."""
 
     def __init__(self, paths: Paths, popen=subprocess.Popen,
-                 log: Optional[Callable[[str], None]] = None):
+                 log: Optional[Callable[[str], None]] = None,
+                 transport: str = "", sni: str = ""):
         self.paths = paths
         self._popen = popen
         self._log = log or (lambda msg: None)
         self.proc = None
+        self.transport = transport
+        self.sni = sni
+
+    def set_transport(self, transport: str = "", sni: str = "") -> None:
+        self.transport = transport
+        self.sni = sni
 
     def command(self):
-        return [
+        cmd = [
             str(self.paths.usque_bin), "http-proxy",
             "-c", str(self.paths.usque_config),
             "-b", "127.0.0.1", "-p", str(self.paths.usque_port),
         ]
+        if self.transport == TRANSPORT_HTTP2:
+            cmd += ["--http2", "-s", self.sni or HTTP2_SNI]
+        elif self.sni:
+            cmd += ["-s", self.sni]
+        return cmd
 
     def start(self) -> None:
         if self.alive():

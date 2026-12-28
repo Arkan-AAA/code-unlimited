@@ -39,6 +39,12 @@ class FakeUsque:
         self.running = running
         self.starts = 0
         self.stops = 0
+        self.transport = ""
+        self.sni = ""
+
+    def set_transport(self, transport="", sni=""):
+        self.transport = transport
+        self.sni = sni
 
     def alive(self):
         return self.running
@@ -265,6 +271,36 @@ class DaemonRecoveryTests(unittest.TestCase):
         self.assertEqual(daemon.state_snapshot()["hops"], 1)
         self.assertEqual(self.resumer.calls, ["proxy"])
 
+    def test_repair_switches_to_http2_on_network_timeout(self):
+        daemon = self.make_daemon()
+        daemon.last_tunnel_error = daemon_mod.NETWORK_ERROR
+        self.probe_values = [NEW_IP]
+        self.assertTrue(daemon.repair())
+        self.assertEqual(self.usque_state.transport, "http2")
+        self.assertEqual(self.usque_state.sni, "cloudflare.com")
+        self.assertEqual(daemon.state_snapshot()["current"], NEW_IP)
+        self.assertEqual(daemon.last_tunnel_error, "")
+        self.assertEqual(daemon.status()["usque_transport"], "http2")
+        self.assertTrue(any("HTTP/2" in line for line in self.logs))
+
+    def test_repair_uses_persisted_http2_after_restart(self):
+        st = daemon_mod.state.default_state()
+        st["usque_transport"] = "http2"
+        daemon_mod.state.save_state(self.paths.state_file, st)
+        daemon = self.make_daemon()
+        daemon._start_usque()
+        self.assertEqual(self.usque_state.transport, "http2")
+        self.assertEqual(self.usque_state.sni, "cloudflare.com")
+        self.assertEqual(daemon.status()["usque_transport"], "http2")
+
+    def test_repair_does_not_switch_on_pinned_key_error(self):
+        daemon = self.make_daemon()
+        daemon.last_tunnel_error = daemon_mod.PINNED_KEY_ERROR
+        self.probe_values = [NEW_IP]
+        self.assertTrue(daemon.repair())
+        self.assertEqual(self.usque_state.transport, "")
+        self.assertEqual(daemon.status()["usque_transport"], "quic")
+
     def test_health_marks_egress_down_when_usque_is_dead(self):
         self.paths.usque_config.parent.mkdir(parents=True, exist_ok=True)
         self.paths.usque_config.write_text("{}", encoding="utf-8")
@@ -295,6 +331,19 @@ class DaemonRecoveryTests(unittest.TestCase):
         self.assertFalse(daemon_mod.QUOTA_RE.search('level=WARN message="Rate limit: 10 req/s"'))
         self.assertFalse(daemon_mod.QUOTA_RE.search("upstream returned status=429 for GET /models"))
         self.assertFalse(daemon_mod.QUOTA_RE.search("too many requests"))
+
+    def test_hop_once_switches_to_http2_on_network_timeout(self):
+        daemon = self.make_daemon()
+        self.append_usque_log(NET_LINE)
+
+        def probe():
+            return NEW_IP if self.usque_state.transport == "http2" else ""
+
+        daemon._v6_probe = probe
+        self.assertEqual(daemon._hop_once(), NEW_IP)
+        self.assertEqual(self.usque_state.transport, "http2")
+        self.assertEqual(self.usque_state.sni, "cloudflare.com")
+        self.assertFalse(daemon._enable_http2_fallback("again"))
 
     def test_rotate_stops_early_on_network_error(self):
         daemon = self.make_daemon()
@@ -343,6 +392,22 @@ class DaemonRecoveryTests(unittest.TestCase):
         self.assertEqual(status["repairs"], 0)
         self.assertEqual(status["repair_failures"], 1)
         self.assertGreater(status["last_repair"], 0)
+
+    def test_startup_wait_falls_back_to_http2_and_restores_egress(self):
+        daemon = self.make_daemon(startup_trace_timeout=0.05)
+        daemon._init_usque_log_offset()
+        self.append_usque_log(NET_LINE)
+
+        def probe():
+            return NEW_IP if self.usque_state.transport == "http2" else ""
+
+        daemon._v6_probe = probe
+        daemon._startup_egress_wait()
+        self.assertTrue(daemon.egress_ok)
+        self.assertEqual(daemon.last_tunnel_error, "")
+        self.assertEqual(self.usque_state.transport, "http2")
+        self.assertEqual(daemon.state_snapshot()["current"], NEW_IP)
+        self.assertTrue(any("HTTP/2" in line for line in self.logs))
 
     def test_startup_wait_detects_pinned_key_mismatch(self):
         daemon = self.make_daemon(startup_trace_timeout=0.02)
