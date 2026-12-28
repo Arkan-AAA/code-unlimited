@@ -70,6 +70,39 @@ class FindRealOpencodeTest(TempCase):
         self.assertEqual(resume_mod.find_real_opencode(self.paths, {}, env=env), "")
 
 
+class DesktopGuiDetectionTest(TempCase):
+    def test_linux_packaged_gui_is_detected(self):
+        gui = self.make_executable(self.root / "pkg" / "usr" / "bin" / "opencode", b"gui")
+        profile = self.root / "pkg" / "usr" / "share" / "opencode" / "apparmor-profile"
+        profile.parent.mkdir(parents=True)
+        profile.write_text("abi <abi/4.0>,")
+        self.assertTrue(resume_mod.is_desktop_gui(gui, windows=False))
+        plain = self.make_executable(self.root / "other" / "opencode", b"cli")
+        self.assertFalse(resume_mod.is_desktop_gui(plain, windows=False))
+        found = resume_mod.find_real_opencode(
+            make_paths(self.home, opencode_config_dir=self.root / "cfg"),
+            {}, env={"PATH": str(gui.parent)})
+        if os.name != "nt":
+            self.assertEqual(found, "")
+
+    def test_windows_desktop_install_root_is_detected(self):
+        root = self.root / "Programs" / "OpenCode"
+        exe = root / "OpenCode.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"gui")
+        resources = root / "resources"
+        resources.mkdir()
+        (resources / "opencode-cli.exe").write_bytes(b"cli")
+        self.assertTrue(resume_mod.is_desktop_gui(exe, windows=True))
+        self.assertFalse(resume_mod.is_desktop_gui(self.root / "bin" / "opencode.exe", windows=True))
+
+        pair_gui = self.root / "Local" / "Programs" / "OpenCode Beta" / "opencode.exe"
+        pair_gui.parent.mkdir(parents=True)
+        pair_gui.write_bytes(b"gui")
+        self.assertTrue(resume_mod.is_desktop_gui(pair_gui, windows=True))
+        self.assertTrue(resume_mod.is_desktop_gui(root / "opencode-desktop.exe", windows=True))
+
+
 class BuildEnvTest(unittest.TestCase):
     def test_build_proxy_env(self):
         base = {"PATH": "/bin", "ALL_PROXY": "socks5://x", "all_proxy": "socks5://y",

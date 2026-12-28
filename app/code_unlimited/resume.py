@@ -30,14 +30,54 @@ def is_shim(path) -> bool:
     return any(marker in head for marker in SHIM_MARKERS)
 
 
+def _is_desktop_gui_at(path: Path, windows: bool) -> bool:
+    if windows:
+        if path.name.lower() == "opencode-desktop.exe":
+            return True
+        parent = path.parent
+        if (
+            (parent / "resources" / "opencode-cli.exe").exists()
+            or (parent / "opencode-desktop.dll").exists()
+            or (parent / "Uninstall OpenCode.exe").exists()
+        ):
+            return True
+        parts = [part.lower() for part in path.parts]
+        for first, second in zip(parts, parts[1:]):
+            if first == "programs" and second.startswith("opencode"):
+                return True
+        return False
+    name = path.name
+    if name not in ("opencode", "opencode-dev", "opencode-dev-local"):
+        return False
+    if path.parent.name != "bin":
+        return False
+    share = path.parent.parent / "share" / name
+    return (share / "apparmor-profile").exists() or (share / "opencode-cli").exists()
+
+
+def is_desktop_gui(path, windows: Optional[bool] = None) -> bool:
+    win = os.name == "nt" if windows is None else windows
+    p = Path(path)
+    candidates = [p]
+    try:
+        resolved = p.resolve()
+    except OSError:
+        resolved = p
+    if resolved != p:
+        candidates.append(resolved)
+    return any(_is_desktop_gui_at(candidate, win) for candidate in candidates)
+
+
 def _is_executable(path: Path, windows: bool) -> bool:
     if not path.is_file():
         return False
     if windows and path.suffix.lower() != ".exe":
         return False
     if os.name == "nt":
-        return True
-    return os.access(path, os.X_OK) and not is_shim(path)
+        return not is_desktop_gui(path, windows)
+    if not (os.access(path, os.X_OK) and not is_shim(path)):
+        return False
+    return not is_desktop_gui(path, windows)
 
 
 def _scan_path(env_path: str, windows: bool, excluded: set) -> List[str]:
