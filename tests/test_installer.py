@@ -311,6 +311,21 @@ class FullInstallTest(TempCase):
         self.assertEqual(cfg["version"], "0.1.1")
         self.assertTrue(any("usque" in url for url in self.downloads))
         self.assertTrue(any("opencode.ai" in url for url in self.downloads))
+        svc = json.loads(self.paths.opencode_service_config.read_text(encoding="utf-8"))
+        self.assertEqual(svc["env"]["HTTPS_PROXY"], self.paths.proxy_url)
+        self.assertEqual(cfg["service_env"]["path"], str(self.paths.opencode_service_config))
+        self.assertTrue(any("OpenCode Desktop" in m for m in self.logs))
+
+    def test_install_merges_existing_service_json(self):
+        p = self.paths.opencode_service_config
+        p.parent.mkdir(parents=True)
+        p.write_text(json.dumps({"password": "pw", "env": {"KEEP": "1"}}), encoding="utf-8")
+        code = self.run_install(no_autostart=True, no_path=True)
+        self.assertEqual(code, 0)
+        data = json.loads(p.read_text(encoding="utf-8"))
+        self.assertEqual(data["password"], "pw")
+        self.assertEqual(data["env"]["KEEP"], "1")
+        self.assertEqual(data["env"]["HTTPS_PROXY"], self.paths.proxy_url)
 
     def test_install_aborts_on_legacy(self):
         legacy = self.home / ".local" / "share" / "opencode-unlimited" / "scripts" / "zen-guard.sh"
@@ -354,6 +369,31 @@ class FullInstallTest(TempCase):
         else:
             self.assertIn(str(self.home / ".profile"), cfg["profile_blocks"])
             self.assertIn(installer.PATH_BEGIN, (self.home / ".profile").read_text())
+
+
+class ServiceSyncTest(TempCase):
+    def test_sync_restarts_only_running_service(self):
+        cfg = {"service_env": {"path": "/x", "previous": {}, "written": {}}}
+        with mock.patch.object(installer, "find_real_opencode", return_value="/x/opencode"), \
+                mock.patch.object(installer.service_control, "is_running", return_value=False), \
+                mock.patch.object(installer.service_control, "restart") as restart:
+            installer._sync_opencode_service(self.paths, cfg, lambda m: None)
+        restart.assert_not_called()
+        with mock.patch.object(installer, "find_real_opencode", return_value="/x/opencode"), \
+                mock.patch.object(installer.service_control, "is_running", return_value=True), \
+                mock.patch.object(installer.service_control, "restart") as restart:
+            installer._sync_opencode_service(self.paths, cfg, lambda m: None)
+        restart.assert_called_once_with("/x/opencode")
+
+    def test_sync_warns_when_restart_fails(self):
+        cfg = {"service_env": {"path": "/x", "previous": {}, "written": {}}}
+        logs = []
+        with mock.patch.object(installer, "find_real_opencode", return_value="/x/opencode"), \
+                mock.patch.object(installer.service_control, "is_running", return_value=True), \
+                mock.patch.object(installer.service_control, "restart",
+                                  side_effect=installer.service_control.ServiceControlError("boom")):
+            installer._sync_opencode_service(self.paths, cfg, logs.append)
+        self.assertTrue(any("boom" in m for m in logs))
 
 
 class UninstallTest(TempCase):

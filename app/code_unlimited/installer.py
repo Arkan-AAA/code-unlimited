@@ -24,7 +24,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import __version__, pins, state
+from . import __version__, pins, service_control, service_env, state
 from .config import load_config, save_config
 from .lane import control_status, spawn_daemon
 from .paths import Paths, bin_name
@@ -736,6 +736,28 @@ def start_daemon(paths: Paths, autostart_kind: str, log: Log) -> Optional[dict]:
     return wait_daemon(paths, timeout=20.0)
 
 
+def _sync_opencode_service(paths: Paths, cfg: Dict, log: Log) -> None:
+    if not cfg.get("service_env"):
+        return
+    real = find_real_opencode(paths, cfg)
+    if not real:
+        log("warning: no OpenCode CLI found to check whether its background service needs a restart")
+        return
+    try:
+        running = service_control.is_running(real)
+    except service_control.ServiceControlError as exc:
+        log(f"warning: could not check the OpenCode background service: {exc}")
+        return
+    if not running:
+        return
+    try:
+        service_control.restart(real)
+    except service_control.ServiceControlError as exc:
+        log(f"warning: could not restart the OpenCode background service: {exc}")
+        return
+    log("restarted the running OpenCode background service to apply the new proxy env")
+
+
 # ---------------------------------------------------------------------- install
 def install(paths: Paths, source_dir: Path, no_autostart: bool = False,
             no_path: bool = False, log: Log = _log_default,
@@ -773,6 +795,10 @@ def install(paths: Paths, source_dir: Path, no_autostart: bool = False,
     ensure_python(paths, cfg, log)
     ensure_opencode(paths, cfg, log)
     write_shims(paths, cfg, log)
+    try:
+        service_env.apply_service_env(paths, cfg, log)
+    except service_env.ServiceEnvError as exc:
+        log(f"warning: OpenCode service env was not configured: {exc}")
 
     if no_path:
         log("PATH: skipped (--no-path)")
@@ -788,6 +814,7 @@ def install(paths: Paths, source_dir: Path, no_autostart: bool = False,
         autostart_kind = autostart_install(paths, cfg, log)
     cfg["autostart_kind"] = autostart_kind
     save_config(paths, cfg)
+    _sync_opencode_service(paths, cfg, log)
 
     status = start_daemon(paths, autostart_kind, log)
     if status is None:
@@ -814,6 +841,7 @@ def install(paths: Paths, source_dir: Path, no_autostart: bool = False,
     log("Next steps:")
     log("  1. Open a new terminal (PATH changes apply there).")
     log("  2. Run: opencode    (guaranteed alternative: code-unlimited run)")
+    log("     OpenCode Desktop: just open it (restart it once if it was already open).")
     log("  3. Pick a free model and chat.")
     log(f"Logs: {paths.guard_log}")
     log("Uninstall: code-unlimited uninstall")
