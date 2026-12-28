@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/Arkan-AAA/code-unlimited/actions/workflows/ci.yml/badge.svg)
 
-Автоматическое восстановление бесплатного лимита [OpenCode](https://opencode.ai) на Linux и Windows: одна команда, без root/администратора, без WSL и TUN-интерфейсов.
+Автоматическое восстановление бесплатного лимита [OpenCode](https://opencode.ai) CLI и OpenCode Desktop на Linux и Windows: одна команда, без root/администратора, без WSL и TUN-интерфейсов.
 
 Когда бесплатный лимит моделей в OpenCode заканчивается, Code Unlimited:
 1. замечает ошибку лимита в логе/базе OpenCode;
@@ -32,6 +32,7 @@ irm https://raw.githubusercontent.com/Arkan-AAA/code-unlimited/main/install.ps1 
 - проверит, что нужные порты свободны, и не тронет чужую старую установку `opencode-unlimited`;
 - поставит закреплённые версии: `usque 5.0.0` (сверяется по SHA-256), OpenCode (официальная сборка с `opencode.ai`, если своего ещё нет), на Windows — embeddable Python 3.13.9 (SHA-256);
 - поставит шимы `opencode` и `code-unlimited`, настроит PATH/автозапуск;
+- запишет proxy-окружение (`HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy`, `NO_PROXY`, `no_proxy`) в секцию `env` файла `~/.config/opencode/service.json` (или `$OPENCODE_CONFIG_DIR/service.json`; на Windows — `%USERPROFILE%\.config\opencode\service.json`), сохранив остальные поля и ключи `env`, включая пароль сервиса, а прежние значения — для удаления; если фоновый сервис OpenCode уже запущен, перезапустит его, чтобы новый `env` применился;
 - запустит демон, зарегистрирует WARP и проверит, что egress действительно идёт через IPv6 WARP (`code-unlimited doctor`).
 
 Затем **откройте новый терминал** и запустите:
@@ -42,13 +43,15 @@ opencode
 
 Выберите бесплатную модель — готово. Если бесплатный лимит закончится, Code Unlimited сам ротирует адрес и продолжит чат.
 
+Пользуетесь **OpenCode Desktop**? Просто откройте приложение — если оно уже было открыто во время установки, перезапустите его один раз. Автопродолжение работает и для чатов, созданных в Desktop.
+
 ## Команды
 
 ```
 code-unlimited run [args...]   запустить OpenCode через прокси в обход PATH-шимов
 code-unlimited status          показать статус демона (JSON)
 code-unlimited hop             вручную сменить WARP-адрес (ротация)
-code-unlimited doctor          диагностика: демон, порты, IPv6 WARP, шимы, PATH, автозапуск
+code-unlimited doctor          диагностика: демон, порты, IPv6 WARP, шимы, PATH, автозапуск, service env
 code-unlimited start|stop|restart   управление фоновым демоном
 code-unlimited uninstall       удалить code-unlimited (OpenCode и чаты остаются)
 code-unlimited version         версия
@@ -90,7 +93,9 @@ code-unlimited daemon (localhost:40009 — control API: /status, /hop, /shutdown
   └─ после ротации отправляет `continue` в зависшие чаты (SQLite OpenCode)
 ```
 
+- OpenCode Desktop и CLI V2 используют общий фоновый сервис `opencode serve --service`; `env` из `service.json` применяется при запуске сервиса, поэтому запросы и Desktop, и CLI идут через локальный edge-proxy.
 - Всё пользовательское — в `~/.local/share/code-unlimited` и `~/.config/code-unlimited`; шимы и бинарники — в `~/.local/bin`.
+- Файлы Rune Desktop (`opencode.sqlite`: окна, вкладки, черновики Desktop) не изменяются; чистка черновиков выполняется только в CLI-базе `~/.local/share/opencode/drafts.sqlite`.
 - На Linux автозапуск — systemd user unit `code-unlimited.service` (fallback — `~/.config/autostart`).
 - На Windows автозапуск — `code-unlimited.vbs` в папке Startup текущего пользователя; системный PATH не меняется.
 - Состояние guard'а: `guard/state.json` (текущий IPv6, счётчик ротаций, чёрный список `/64`).
@@ -98,10 +103,10 @@ code-unlimited daemon (localhost:40009 — control API: /status, /hop, /shutdown
 
 ## Ограничения
 
-- Это не VPN и не прокси для всего трафика: проксируется только OpenCode, запущенный через шим `opencode` или `code-unlimited run`.
+- Это не VPN и не прокси для всего трафика: проксируется только OpenCode — CLI через шим `opencode` или `code-unlimited run`, Desktop — через общий фоновый сервис OpenCode (его `env`).
 - Всё держится на бесплатном лимите OpenCode и на пуле адресов Cloudflare WARP. Если лимит закончился, а свободных WARP `/64` нет, придётся подождать (обычно до суточного сброса, ~01:05 UTC). Логика «сколько ждать и какие адреса считать занятыми» подобрана по поведению OpenCode на момент релиза и может измениться на стороне сервиса.
 - Проект не связан с OpenCode и Cloudflare. [usque](https://github.com/Diniboy1123/usque) — сторонний инструмент; его Windows-сборка официально не тестировалась upstream.
-- Обслуживается CLI-версия OpenCode (чистка черновиков выполняется только в `~/.local/share/opencode/drafts.sqlite`); приложение OpenCode Desktop не обслуживается и его файлы не трогаются.
+- Обслуживаются OpenCode CLI и OpenCode Desktop на Linux и Windows: оба используют общий фоновый сервис и `env` из `service.json`. Поддерживаются официальные сборки (stable/beta/dev/next), которые используют `service.json` и `opencode.db`; кастомные каналы и изолированные серверы Desktop (`service-local.json`, `opencode-<channel>.db`) не поддерживаются. База Rune Desktop (`opencode.sqlite`) и черновики Desktop не изменяются; чистка черновиков выполняется только в CLI-базе `~/.local/share/opencode/drafts.sqlite`.
 - На Windows неподписанные `usque.exe`/`opencode.exe` могут вызвать предупреждение SmartScreen/Defender — это ожидаемо для скачанных с GitHub/официального сайта бинарников.
 - Один пользователь на машине, без root/администратора.
 
@@ -124,6 +129,8 @@ $env:CU_UNINSTALL = "1"; irm https://raw.githubusercontent.com/Arkan-AAA/code-un
 ```
 
 Удаляются только файлы, созданные установщиком: демон и автозапуск, шимы, `app/`, `python/` (Windows), скачанный установщиком OpenCode, `usque`, состояние и конфиг, добавленные записи PATH. Ваш OpenCode (если он был установлен отдельно), его настройки, база и чаты остаются на месте. Если установщик вытеснял ваш собственный `~/.local/bin/opencode`, он будет восстановлен.
+
+Если Code Unlimited настраивал окружение фонового сервиса OpenCode, удаление вернёт в `service.json` только записанные им proxy-ключи (`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` в обоих регистрах), не перетирая значения, которые вы изменили вручную, и остановит запущенный сервис OpenCode. Если восстановить файл не удалось (например, он занят или повреждён), `~/.config/code-unlimited/config.json` с резервной записью сохраняется для ручного восстановления.
 
 ## Флаги установщика
 
