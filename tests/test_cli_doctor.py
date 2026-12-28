@@ -1,5 +1,6 @@
 import contextlib
 import io
+import json
 import os
 import unittest
 from pathlib import Path
@@ -7,7 +8,7 @@ from unittest import mock
 
 from helpers import TempCase
 
-from code_unlimited import cli, doctor, installer
+from code_unlimited import cli, doctor, installer, service_env
 
 STATUS = {
     "service": "code-unlimited", "version": "0.1.0", "pid": 1234,
@@ -36,6 +37,7 @@ class DoctorTest(TempCase):
         if os.name == "nt":
             self.paths.python_exe.parent.mkdir(parents=True, exist_ok=True)
             self.paths.python_exe.write_text("")
+        service_env.apply_service_env(self.paths, {}, lambda m: None)
         self.lines = []
 
     def _run(self, status=STATUS, ports=True, trace_ip="2a09:bac5:47ee:1::1",
@@ -72,6 +74,15 @@ class DoctorTest(TempCase):
         code = self._run(which="/usr/bin/opencode")
         self.assertEqual(code, 0)
         self.assertTrue(any("[warn]" in l and "code-unlimited run" in l for l in self.lines))
+
+    def test_missing_or_wrong_service_env_fails(self):
+        path = self.paths.opencode_service_config
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["env"]["HTTPS_PROXY"] = "http://wrong:1"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        code = self._run()
+        self.assertEqual(code, 1)
+        self.assertTrue(any(l.startswith("[fail]") and "service env" in l for l in self.lines))
 
 
 class CliTest(TempCase):

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Callable, List, Optional, Tuple
 
-from . import __version__, state, trace
+from . import __version__, service_env, state, trace
 from .config import load_config
 from .lane import control_status
 from .paths import Paths
@@ -178,6 +178,12 @@ def run_doctor(paths: Optional[Paths] = None, out: Optional[Callable[[str], None
         rep.ok("opencode", f"real binary: {real}")
     else:
         rep.fail("opencode", "real opencode binary was not found — reinstall or install OpenCode")
+
+    ok, detail = service_env.check_service_env(paths)
+    if ok:
+        rep.ok("service env", detail)
+    else:
+        rep.fail("service env", detail)
 
     resolved = _which_opencode(paths)
     if not resolved:
