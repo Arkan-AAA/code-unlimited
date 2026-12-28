@@ -273,7 +273,7 @@ class FullInstallTest(TempCase):
         src = self.root / "release"
         pkg = src / "code_unlimited"
         pkg.mkdir(parents=True, exist_ok=True)
-        (pkg / "__init__.py").write_text('__version__ = "0.1.2"\n')
+        (pkg / "__init__.py").write_text('__version__ = "0.1.3"\n')
         return src
 
     def run_install(self, **kwargs):
@@ -308,7 +308,7 @@ class FullInstallTest(TempCase):
         self.assertTrue(cfg["installed_opencode"])
         self.assertEqual(cfg["autostart_kind"], "")
         self.assertFalse(cfg["path_modified"])
-        self.assertEqual(cfg["version"], "0.1.2")
+        self.assertEqual(cfg["version"], "0.1.3")
         self.assertTrue(any("usque" in url for url in self.downloads))
         self.assertTrue(any("opencode.ai" in url for url in self.downloads))
         svc = json.loads(self.paths.opencode_service_config.read_text(encoding="utf-8"))
@@ -420,8 +420,8 @@ class SystemdUnitTest(TempCase):
         result = mock.Mock(returncode=0, stdout="", stderr="")
         logs = []
         with mock.patch.object(installer, "_systemctl", return_value=result):
-            kind = installer.autostart_install(self.paths, {}, logs.append)
-        self.assertEqual(kind, "systemd")
+            installed = installer._systemd_install(self.paths, logs.append)
+        self.assertTrue(installed)
         unit = (self.paths.systemd_user_dir / "code-unlimited.service").read_text(encoding="utf-8")
         self.assertIn(f"WorkingDirectory={self.paths.app_dir}\n", unit)
         self.assertFalse(desktop.exists())

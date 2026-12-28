@@ -171,7 +171,7 @@ class DaemonControlTest(DaemonTestBase):
         d, t, result, status = self.start_daemon()
         try:
             self.assertEqual(status["service"], "code-unlimited")
-            self.assertEqual(status["version"], "0.1.2")
+            self.assertEqual(status["version"], "0.1.3")
             self.assertTrue(status["usque_alive"])
             self.assertTrue(status["edge_alive"])
             self.assertTrue(status["ready"])
